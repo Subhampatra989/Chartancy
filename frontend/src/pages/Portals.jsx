@@ -1,0 +1,100 @@
+import { useEffect, useState, useCallback } from 'react'
+import { ShieldCheck, Upload, ScanText, BadgeCheck, Trash2, Clock, LogIn, LogOut } from 'lucide-react'
+import toast from 'react-hot-toast'
+import DataPage from '../components/DataPage'
+import { Stat, Status, Chip, Modal, Field, Table } from '../components/ui'
+import api, { err, token } from '../services/api'
+import { useAuth } from '../context/AuthContext'
+import { dt, tm, inr, iso } from '../utils/format'
+// ---------- Compliance (list + calendar)
+export function Compliance() {
+  const [view, setView] = useState('list'), [month, setMonth] = useState(new Date().toISOString().slice(0, 7)), [cal, setCal] = useState([]), [cl, setCl] = useState([]), [em, setEm] = useState([])
+  useEffect(() => { api.get('/clients').then(r => setCl(r.data.map(c => ({ value: c.id, label: c.name })))); api.get('/admin/employees').then(r => setEm(r.data.list.map(e => ({ value: e.id, label: e.name })))).catch(() => {}) }, [])
+  useEffect(() => { if (view === 'cal') api.get('/compliance/calendar', { params: { month } }).then(r => setCal(r.data)) }, [view, month])
+  const [y, m] = month.split('-').map(Number), first = new Date(y, m - 1, 1).getDay(), days = new Date(y, m, 0).getDate()
+  const color = s => s === 'Filed' ? 'bg-green-100 text-green-700' : s === 'Overdue' ? 'bg-red-100 text-red-700' : 'bg-brand-100 text-brand-700'
+  return <div className="space-y-3"><div className="flex gap-2"><button className={`btn ${view === 'list' ? 'btn-primary' : ''}`} onClick={() => setView('list')}>Filings</button><button className={`btn ${view === 'cal' ? 'btn-primary' : ''}`} onClick={() => setView('cal')}>Calendar</button><span className="text-[11px] text-slate-400 self-center">Tracking only — no filing is submitted to any government portal.</span></div>
+    {view === 'cal' ? <div className="card p-4"><input type="month" className="input w-auto mb-3" value={month} onChange={e => setMonth(e.target.value)} />
+      <div className="grid grid-cols-7 gap-1 text-[10px] text-slate-400 font-semibold mb-1">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <div key={d}>{d}</div>)}</div>
+      <div className="grid grid-cols-7 gap-1">{[...Array(first)].map((_, i) => <div key={'e' + i} />)}{[...Array(days)].map((_, i) => { const items = cal.filter(c => new Date(c.dueDate).getDate() === i + 1); return <div key={i} className="min-h-[84px] border border-slate-100 rounded-lg p-1"><div className="text-[10px] text-slate-400">{i + 1}</div>{items.slice(0, 3).map(c => <div key={c.id} title={`${c.client.name} — ${c.status}`} className={`text-[9px] rounded px-1 mb-0.5 truncate ${color(c.status)}`}>{c.category} · {c.client.name}</div>)}{items.length > 3 && <div className="text-[9px] text-slate-400">+{items.length - 3} more</div>}</div> })}</div></div>
+      : <DataPage title="Compliance Filing" endpoint="/compliance" filters={[{ name: 'category', label: 'Category', options: ['ITR', 'GST', 'TDS', 'ROC'] }, { name: 'status', label: 'Status', options: ['Pending', 'In Progress', 'Filed', 'Overdue'] }]}
+        cols={[{ label: 'Client', render: r => <b>{r.client.name}</b>, text: r => r.client.name }, { key: 'category', label: 'Category', render: r => <Chip>{r.category}</Chip> }, { key: 'period', label: 'Period' }, { label: 'Due date', render: r => dt(r.dueDate), text: r => iso(r.dueDate) }, { label: 'Assignee', render: r => r.assignee?.name || '—', text: r => r.assignee?.name }, { label: 'Status', render: r => <Status s={r.status} />, text: r => r.status }]}
+        fields={[{ name: 'clientId', label: 'Client', type: 'select', options: cl, required: true }, { name: 'category', label: 'Category', type: 'select', options: ['ITR', 'GST', 'TDS', 'ROC'], required: true }, { name: 'period', label: 'Period (e.g. Oct 2026)', required: true }, { name: 'dueDate', label: 'Due date', type: 'date', required: true }, { name: 'assigneeId', label: 'Assign to', type: 'select', options: em }, { name: 'status', label: 'Status', type: 'select', options: ['Pending', 'In Progress', 'Filed'] }, { name: 'notes', label: 'Notes', type: 'textarea', full: true }]}
+        extraActions={(r, reload) => r.status !== 'Filed' && <button className="btn !py-1 !px-2 text-xs text-green-600" onClick={async () => { await api.patch(`/compliance/${r.id}/file`); toast.success('Marked as filed'); reload() }}>Mark filed</button>} />}</div>
+}
+// ---------- Documents + OCR
+export function Documents({ canVerify = false, isClient = false }) {
+  const [docs, setDocs] = useState([]), [cl, setCl] = useState([]), [f, setF] = useState({ category: 'Other', runOcr: false }), [file, setFile] = useState(null), [rev, setRev] = useState(null), [q, setQ] = useState(''), [busy, setBusy] = useState(false)
+  const load = useCallback(() => api.get('/ocr/documents', { params: { search: q || undefined } }).then(r => setDocs(r.data)), [q]); useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t) }, [load])
+  useEffect(() => { if (!isClient) api.get('/clients').then(r => setCl(r.data)) }, [isClient])
+  const up = async e => { e.preventDefault(); if (!file) return toast.error('Choose a file'); const fd = new FormData(); fd.append('file', file); Object.entries(f).forEach(([k, v]) => v !== undefined && v !== '' && fd.append(k, v)); setBusy(true)
+    try { await api.post('/ocr/documents', fd); toast.success('Uploaded'); setFile(null); e.target.reset(); load() } catch (x) { toast.error(err(x)) } setBusy(false) }
+  const act = async (fn, msg) => { try { await fn(); toast.success(msg); load(); setRev(null) } catch (x) { toast.error(err(x)) } }
+  return <div className="space-y-4">
+    <form onSubmit={up} className="card p-4 flex flex-wrap gap-3 items-end"><div><label className="label">File (pdf/png/jpg/txt/csv, ≤10MB)</label><input type="file" className="text-xs" onChange={e => setFile(e.target.files[0])} /></div>
+      {!isClient && <div><label className="label">Client</label><select className="input" value={f.clientId || ''} onChange={e => setF({ ...f, clientId: e.target.value })}><option value="">—</option>{cl.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>}
+      <div><label className="label">Category</label><select className="input" value={f.category} onChange={e => setF({ ...f, category: e.target.value })}>{['PAN', 'GST', 'Invoice', 'Bank Statement', 'Financial', 'Other'].map(x => <option key={x}>{x}</option>)}</select></div>
+      {!isClient && <label className="text-xs flex gap-1.5 items-center pb-2"><input type="checkbox" onChange={e => setF({ ...f, runOcr: e.target.checked })} />Run OCR extraction</label>}
+      <button disabled={busy} className="btn btn-primary"><Upload size={14} />{busy ? 'Uploading…' : 'Upload'}</button><input className="input w-48 ml-auto" placeholder="Search documents" value={q} onChange={e => setQ(e.target.value)} /></form>
+    <div className="card overflow-hidden"><Table cols={['Document', 'Client', 'Category', 'Size', 'Uploaded', 'Status', 'Actions']}>{docs.map(d => <tr key={d.id}><td className="td"><a className="text-brand-700 underline" target="_blank" href={`/files/${d.filePath}?token=${token()}`}>{d.name}</a></td><td className="td">{d.client?.name || '—'}</td><td className="td"><Chip>{d.category}</Chip></td><td className="td">{Math.round(d.size / 1024)} KB</td><td className="td">{dt(d.createdAt)}</td><td className="td"><Status s={d.status} /></td>
+      <td className="td"><div className="flex gap-1">{canVerify && <><button className="btn !py-1 !px-2 text-xs" onClick={() => act(() => api.post(`/ocr/documents/${d.id}/process`), 'OCR run')}><ScanText size={13} />OCR</button>{d.ocr && <button className="btn !py-1 !px-2 text-xs" onClick={() => setRev(d)}><BadgeCheck size={13} />Review</button>}</>}{!isClient && <button className="p-1.5 text-red-500" onClick={() => confirm('Delete?') && act(() => api.delete(`/ocr/documents/${d.id}`), 'Deleted')}><Trash2 size={14} /></button>}</div></td></tr>)}</Table>{!docs.length && <div className="p-8 text-center text-xs text-slate-400">No documents</div>}</div>
+    {rev && <Review d={rev} onClose={() => setRev(null)} onVerify={vd => act(() => api.post(`/ocr/documents/${rev.id}/verify`, { verifiedData: vd }), 'Verified')} />}</div>
+}
+function Review({ d, onClose, onVerify }) {
+  const o = d.ocr, [v, setV] = useState({ ...(o.verifiedData || o.extracted || {}) }), keys = ['pan', 'gstin', 'invoiceNumber', 'totalAmount']
+  return <Modal wide title={`OCR review — ${d.name}`} onClose={onClose}><div className="text-xs mb-3 space-y-1"><div>Status: <b>{o.status}</b> · Engine: {o.engine || '—'} · Classified as: <b>{o.docType || 'n/a'}</b> · Confidence: {o.confidence != null ? Math.round(o.confidence * 100) + '%' : 'n/a'}</div>
+    {o.status === 'Needs OCR engine' && <div className="bg-amber-50 text-amber-700 rounded p-2">No text could be extracted: this file needs an external OCR engine (images / scanned PDFs). Nothing was auto-filled. You can enter verified values manually below.</div>}
+    <div className="bg-slate-50 rounded p-2 text-[11px]"><b>Extracted (unverified)</b>: {o.extracted ? JSON.stringify(o.extracted) : 'none'}</div></div>
+    <div className="grid grid-cols-2 gap-3">{keys.map(k => <Field key={k} f={{ label: k }} value={v[k]} onChange={x => setV({ ...v, [k]: x })} />)}</div>
+    <div className="flex justify-between items-center mt-4"><span className="text-xs">{o.verified ? '✅ Verified ' + dt(o.verifiedAt) : 'Not yet verified'}</span><button className="btn btn-primary" onClick={() => onVerify(v)}><BadgeCheck size={14} />Confirm & verify</button></div></Modal>
+}
+// ---------- CA dashboard
+export function CADashboard() {
+  const [c, setC] = useState([]), [t, setT] = useState([]), [docs, setD] = useState([])
+  useEffect(() => { api.get('/compliance').then(r => setC(r.data)); api.get('/tasks').then(r => setT(r.data)); api.get('/ocr/documents').then(r => setD(r.data)) }, [])
+  return <div className="space-y-4"><div className="grid grid-cols-2 lg:grid-cols-4 gap-4"><Stat label="Open filings" value={c.filter(x => x.status !== 'Filed').length} icon={ShieldCheck} /><Stat label="Overdue" value={c.filter(x => x.status === 'Overdue').length} accent="border-l-red-500" subClass="text-red-500" /><Stat label="Open tasks" value={t.filter(x => x.status !== 'Completed').length} accent="border-l-orange-500" /><Stat label="OCR to verify" value={docs.filter(x => x.status === 'Pending Verification').length} accent="border-l-blue-500" /></div>
+    <div className="card overflow-hidden"><div className="p-4 font-bold">Upcoming & overdue filings</div><Table cols={['Client', 'Filing', 'Due', 'Status']}>{c.filter(x => x.status !== 'Filed').slice(0, 10).map(x => <tr key={x.id}><td className="td">{x.client.name}</td><td className="td">{x.category} · {x.period}</td><td className="td">{dt(x.dueDate)}</td><td className="td"><Status s={x.status} /></td></tr>)}</Table></div></div>
+}
+// ---------- Junior
+export function JuniorDashboard() {
+  const [d, setD] = useState(null), load = () => api.get('/junior/dashboard').then(r => setD(r.data)).catch(e => toast.error(err(e))); useEffect(() => { load() }, [])
+  const go = async p => { try { await api.post(`/junior/${p}`); toast.success(p === 'check-in' ? 'Checked in' : 'Checked out'); load() } catch (x) { toast.error(err(x)) } }
+  if (!d) return <div className="text-slate-400">Loading…</div>
+  return <div className="space-y-4"><div className="grid grid-cols-2 lg:grid-cols-4 gap-4"><Stat label="Open tasks" value={d.openTasks} icon={Clock} /><Stat label="Pending leaves" value={d.pendingLeaves} accent="border-l-orange-500" /><Stat label="Leave balance" value={`${d.leaveBalance}d`} accent="border-l-green-500" /><Stat label="Client notes" value={d.notes} accent="border-l-blue-500" /></div>
+    <div className="card p-5 flex flex-wrap items-center gap-4 justify-between"><div><b>Today's attendance</b><div className="text-xs text-slate-500">{d.today ? `In ${tm(d.today.checkIn)} · Out ${tm(d.today.checkOut)} ${d.today.hours ? `· ${d.today.hours}h` : ''}` : 'Not checked in yet'}</div></div>
+      <div className="flex gap-2"><button className="btn btn-primary" disabled={!!d.today} onClick={() => go('check-in')}><LogIn size={14} />Check in</button><button className="btn" disabled={!d.today || !!d.today?.checkOut} onClick={() => go('check-out')}><LogOut size={14} />Check out</button></div></div>
+    <div className="card overflow-hidden"><div className="p-4 font-bold">My upcoming tasks</div><Table cols={['Task', 'Client', 'Due', 'Status']}>{d.tasks.map(t => <tr key={t.id}><td className="td">{t.title}</td><td className="td">{t.client?.name || '—'}</td><td className="td">{dt(t.dueDate)}</td><td className="td"><Status s={t.status} /></td></tr>)}</Table></div></div>
+}
+export function JuniorAttendance() { const [r, s] = useState([]); useEffect(() => { api.get('/junior/attendance').then(x => s(x.data)) }, []); return <div className="card overflow-hidden"><div className="p-4 font-bold">Attendance history</div><Table cols={['Date', 'Check-in', 'Check-out', 'Hours']}>{r.map(a => <tr key={a.id}><td className="td">{dt(a.date)}</td><td className="td">{tm(a.checkIn)}</td><td className="td">{tm(a.checkOut)}</td><td className="td">{a.hours ?? '—'}</td></tr>)}</Table></div> }
+export function JuniorTasks() {
+  const [r, s] = useState([]), load = () => api.get('/junior/tasks').then(x => s(x.data)); useEffect(() => { load() }, [])
+  return <div className="card overflow-hidden"><div className="p-4 font-bold">Assigned tasks</div><Table cols={['Task', 'Client', 'Due', 'Priority', 'Status']}>{r.map(t => <tr key={t.id}><td className="td">{t.title}</td><td className="td">{t.client?.name || '—'}</td><td className="td">{dt(t.dueDate)}</td><td className="td">{t.priority}</td><td className="td"><select className="input w-auto" value={t.status} onChange={async e => { await api.patch(`/junior/tasks/${t.id}`, { status: e.target.value }); load() }}>{['Pending', 'In Progress', 'Completed'].map(x => <option key={x}>{x}</option>)}</select></td></tr>)}</Table></div>
+}
+export function JuniorLeaves() {
+  const [r, s] = useState([]), [f, setF] = useState({ type: 'Casual' }), load = () => api.get('/junior/leaves').then(x => s(x.data)); useEffect(() => { load() }, [])
+  return <div className="space-y-4"><form className="card p-4 grid sm:grid-cols-5 gap-3 items-end" onSubmit={async e => { e.preventDefault(); try { await api.post('/junior/leaves', f); toast.success('Applied'); load() } catch (x) { toast.error(err(x)) } }}>
+    <Field f={{ label: 'Type', type: 'select', options: ['Casual', 'Sick', 'Earned'] }} value={f.type} onChange={v => setF({ ...f, type: v })} /><Field f={{ label: 'From', type: 'date', required: true }} value={f.fromDate} onChange={v => setF({ ...f, fromDate: v })} /><Field f={{ label: 'To', type: 'date', required: true }} value={f.toDate} onChange={v => setF({ ...f, toDate: v })} /><Field f={{ label: 'Reason' }} value={f.reason} onChange={v => setF({ ...f, reason: v })} /><button className="btn btn-primary justify-center">Apply</button></form>
+    <div className="card overflow-hidden"><Table cols={['Type', 'From', 'To', 'Reason', 'Status']}>{r.map(l => <tr key={l.id}><td className="td">{l.type}</td><td className="td">{dt(l.fromDate)}</td><td className="td">{dt(l.toDate)}</td><td className="td">{l.reason}</td><td className="td"><Status s={l.status} /></td></tr>)}</Table></div></div>
+}
+export function JuniorNotes() {
+  const [r, s] = useState([]), [cl, setCl] = useState([]), [f, setF] = useState({}), load = () => api.get('/junior/notes').then(x => s(x.data)); useEffect(() => { load(); api.get('/junior/clients').then(x => setCl(x.data)) }, [])
+  return <div className="space-y-4"><form className="card p-4 grid sm:grid-cols-[200px_1fr_auto] gap-3 items-end" onSubmit={async e => { e.preventDefault(); try { await api.post('/junior/notes', f); setF({ clientId: f.clientId }); load() } catch (x) { toast.error(err(x)) } }}>
+    <Field f={{ label: 'Client', type: 'select', required: true, options: cl.map(c => ({ value: c.id, label: c.name })) }} value={f.clientId} onChange={v => setF({ ...f, clientId: v })} /><Field f={{ label: 'Note', required: true }} value={f.note} onChange={v => setF({ ...f, note: v })} /><button className="btn btn-primary">Add note</button></form>
+    <div className="card p-4">{r.map(n => <div key={n.id} className="border-b py-2 text-sm flex justify-between"><div><b>{n.client.name}</b> · <span className="text-xs text-slate-400">{n.authorName}, {dt(n.createdAt)}</span><div>{n.note}</div></div><button className="text-red-500" onClick={async () => { await api.delete(`/junior/notes/${n.id}`); load() }}><Trash2 size={14} /></button></div>)}{!r.length && <div className="text-xs text-slate-400">No notes</div>}</div></div>
+}
+// ---------- Client portal
+export function ClientDashboard() {
+  const [d, setD] = useState(null); useEffect(() => { api.get('/client-portal/dashboard').then(r => setD(r.data)) }, []); if (!d) return <div className="text-slate-400">Loading…</div>
+  return <div className="space-y-4"><div className="text-lg font-bold">Welcome, {d.client.name}</div><div className="grid grid-cols-2 lg:grid-cols-4 gap-4"><Stat label="Invoiced" value={inr(d.invoiced)} /><Stat label="Paid" value={inr(d.paid)} accent="border-l-green-500" /><Stat label="Outstanding" value={inr(d.outstanding)} accent="border-l-orange-500" /><Stat label="Documents" value={d.documents} accent="border-l-blue-500" /></div>
+    <div className="card overflow-hidden"><div className="p-4 font-bold">Upcoming filings</div><Table cols={['Filing', 'Period', 'Due', 'Status']}>{d.upcoming.map(x => <tr key={x.id}><td className="td">{x.category}</td><td className="td">{x.period}</td><td className="td">{dt(x.dueDate)}</td><td className="td"><Status s={x.status} /></td></tr>)}</Table></div></div>
+}
+export function ClientProfileEdit() {
+  const [f, setF] = useState(null); useEffect(() => { api.get('/client-portal/profile').then(r => setF(r.data)) }, []); if (!f) return null
+  const set = k => v => setF({ ...f, [k]: v })
+  return <form className="card p-6 max-w-xl grid grid-cols-2 gap-3" onSubmit={async e => { e.preventDefault(); try { await api.put('/client-portal/profile', f); toast.success('Profile saved') } catch (x) { toast.error(err(x)) } }}>
+    <Field f={{ label: 'Name', required: true }} value={f.name} onChange={set('name')} /><Field f={{ label: 'Phone' }} value={f.phone} onChange={set('phone')} /><Field f={{ label: 'PAN' }} value={f.pan} onChange={set('pan')} /><Field f={{ label: 'GSTIN' }} value={f.gstin} onChange={set('gstin')} /><Field f={{ label: 'Business type', type: 'select', options: ['Individual', 'Proprietorship', 'Partnership', 'LLP', 'Private Limited', 'Company'] }} value={f.businessType} onChange={set('businessType')} /><div className="col-span-2"><button className="btn btn-primary">Save</button></div></form>
+}
+const Simple = ({ title, url, cols, row }) => { const [r, s] = useState([]); useEffect(() => { api.get(url).then(x => s(x.data)) }, []); return <div className="card overflow-hidden"><div className="p-4 font-bold">{title}</div><Table cols={cols}>{r.map(x => <tr key={x.id}>{row(x).map((c, i) => <td key={i} className="td">{c}</td>)}</tr>)}</Table>{!r.length && <div className="p-6 text-xs text-slate-400 text-center">Nothing to show</div>}</div> }
+export const ClientInvoices = () => <Simple title="Invoice history" url="/client-portal/invoices" cols={['Invoice', 'Service', 'Amount', 'Received', 'Outstanding', 'Due', 'Status']} row={i => [i.number, i.service, inr(i.amount), inr(i.received), inr(i.outstanding), dt(i.dueDate), <Status s={i.status} />]} />
+export const ClientPayments = () => <Simple title="Payment records" url="/client-portal/payments" cols={['Date', 'Invoice', 'Amount', 'Method']} row={p => [dt(p.paidAt), p.invoice.number, inr(p.amount), p.method]} />
+export const ClientCompliance = () => <Simple title="Compliance status" url="/client-portal/compliance" cols={['Filing', 'Period', 'Due', 'Status']} row={c => [c.category, c.period, dt(c.dueDate), <Status s={c.status} />]} />

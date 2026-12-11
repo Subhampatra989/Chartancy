@@ -1,0 +1,35 @@
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Briefcase, Clock, ListChecks, UserPlus, CalendarX, Megaphone, Building2, TrendingUp } from 'lucide-react'
+import { Area, AreaChart, Bar, BarChart, ResponsiveContainer, Cell } from 'recharts'
+import api from '../services/api'
+import { Avatar, colorFor } from '../components/ui'
+import { inr, lakh, dt } from '../utils/format'
+const Card = ({ title, children, className = '' }) => <div className={`card p-4 ${className}`}><div className="font-bold text-sm mb-3">{title}</div>{children}</div>
+export default function Dashboard() {
+  const [d, setD] = useState(null), nav = useNavigate()
+  useEffect(() => { api.get('/admin/dashboard').then(r => setD(r.data)) }, [])
+  if (!d) return <div className="text-slate-400">Loading dashboard…</div>
+  const { stats: s, finance: f } = d
+  const qa = [[UserPlus, 'Add Team Member', 'Onboard staff', '/admin/team'], [CalendarX, 'Review Leave Requests', 'Approve or reject leave', '/admin/attendance'], [Megaphone, 'Post Announcement', 'Share updates with team', '/admin/announcements'], [Building2, 'Add Client', 'Register new client', '/admin/clients']]
+  const done = d.filing.reduce((a, x) => a + x.done, 0), total = d.filing.reduce((a, x) => a + x.total, 0)
+  return <div className="space-y-4">
+    <div className="grid md:grid-cols-3 gap-4">
+      {[['TOTAL CLIENTS', s.clients, `${s.activeClients} Active Accounts`, 'border-l-blue-500', 'text-blue-600', Briefcase], ['DUE TODAY', s.dueToday, `${s.overdue} Overdue`, 'border-l-brand-500', 'text-red-500', Clock], ['ACTIVE TASKS', s.activeTasks, `${s.tasksDue} Due Today or earlier`, 'border-l-orange-500', 'text-red-500', ListChecks]].map(([l, v, sub, b, c, I]) =>
+        <div key={l} className={`card border-l-4 ${b} p-4`}><div className="flex items-center gap-2 text-[10px] font-semibold text-slate-400 tracking-wider"><I size={13} />{l}</div><div className="text-3xl font-extrabold mt-2">{v}</div><div className={`text-[11px] font-medium mt-1 ${c}`}>{sub}</div></div>)}</div>
+    <div className="card p-4"><div className="font-bold text-sm">Quick Actions</div><div className="text-[11px] text-slate-400 mb-3">Frequently used admin actions</div>
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">{qa.map(([I, t, sub, to]) => <button key={t} onClick={() => nav(to)} className="flex items-center gap-3 border border-slate-200 rounded-xl p-3 text-left hover:bg-brand-50 transition"><span className="p-2 rounded-lg bg-brand-50 text-brand-600"><I size={16} /></span><span><div className="text-sm font-semibold">{t}</div><div className="text-[11px] text-slate-400">{sub}</div></span></button>)}</div></div>
+    <div className="grid lg:grid-cols-[300px_1fr] gap-4">
+      <div className="space-y-4">
+        <Card title="Recent Transactions"><div className="text-[11px] text-slate-400 -mt-2 mb-3">Latest billing & payments</div><div className="space-y-3">{d.recent.map(t => <div key={t.id} className="flex justify-between gap-2 text-xs"><div className="min-w-0"><div className="font-semibold truncate">{t.name} — {t.client}</div><div className="text-[10px] text-green-600">● {t.status}</div></div><div className="text-right shrink-0"><div className="font-bold">{inr(t.amount)}</div><div className="text-[10px] text-slate-400">{dt(t.date)}</div></div></div>)}{!d.recent.length && <div className="text-xs text-slate-400">No payments yet</div>}</div></Card>
+        <Card title="Team Working Today"><div className="text-[11px] text-slate-400 -mt-2 mb-3">{d.teamActive} of {d.teamTotal} active</div><div className="space-y-3">{d.team.map((e, i) => <div key={e.id} className="flex gap-3 items-center"><Avatar name={e.name} color={colorFor(i)} size="w-8 h-8" /><div className="text-xs"><div className="font-semibold">{e.name}</div><div className="text-[10px] text-slate-400">{e.designation}</div><div className="text-[10px] text-slate-600">{e.activity || e.status}</div></div></div>)}</div></Card></div>
+      <div className="card p-4"><div className="flex justify-between items-center mb-3"><div className="font-bold text-sm flex items-center gap-2"><TrendingUp size={15} className="text-brand-600" />Financial Intelligence Panel</div><button className="btn !py-1" onClick={() => nav('/admin/reports')}>View Full Report</button></div>
+        <div className="grid md:grid-cols-2 gap-4">
+          <Card title="Revenue Collected" className="!shadow-none"><div className="text-[10px] text-slate-400">This Month Collection</div><div className="text-3xl font-extrabold text-brand-700">{lakh(f.thisMonth)}</div>
+            <div className="h-24"><ResponsiveContainer><AreaChart data={f.trend}><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#7c5cfa" stopOpacity=".3" /><stop offset="100%" stopColor="#7c5cfa" stopOpacity="0" /></linearGradient></defs><Area dataKey="value" stroke="#6c47f5" strokeWidth={3} fill="url(#g)" /></AreaChart></ResponsiveContainer></div><div className="text-[11px] text-slate-400">Total collected: {inr(f.received)}</div></Card>
+          <Card title="Outstanding Receivables" className="!shadow-none"><div className="text-[10px] text-slate-400">Pending collection</div><div className="flex items-end justify-between"><div className="text-3xl font-extrabold">{lakh(f.outstanding)}</div><div className="text-xs font-bold text-brand-600">{100 - f.collectionRate}% of billed</div></div>
+            <div className="h-2 bg-slate-100 rounded mt-3"><div className="h-2 bg-brand-500 rounded" style={{ width: `${100 - f.collectionRate}%` }} /></div><div className="h-16 mt-3"><ResponsiveContainer><BarChart data={f.trend}><Bar dataKey="value" radius={3}>{f.trend.map((_, i) => <Cell key={i} fill={i === f.trend.length - 1 ? '#6c47f5' : '#e2e0f0'} />)}</Bar></BarChart></ResponsiveContainer></div></Card>
+          <Card title="Collection Rate" className="!shadow-none"><div className="text-4xl font-extrabold mt-6">{f.collectionRate}%</div><div className="text-[11px] text-slate-500">Collection Rate (received ÷ invoiced)</div></Card>
+          <Card title="Today's Filing Progress" className="!shadow-none"><div className="space-y-2.5">{d.filing.map(x => { const p = x.total ? Math.round(x.done / x.total * 100) : 0; return <div key={x.category}><div className="flex justify-between text-[11px] font-semibold"><span>{x.category} {x.category === 'ITR' ? 'Returns' : 'Filings'}</span><span>{x.done}/{x.total} <b className="text-brand-600">{p}%</b></span></div><div className="h-1.5 bg-slate-100 rounded"><div className="h-1.5 bg-brand-500 rounded" style={{ width: `${p}%` }} /></div></div> })}</div>
+            <div className="grid grid-cols-4 text-center text-[10px] mt-3 border-t pt-2"><div><b className="block text-sm">{done}</b>Completed</div><div><b className="block text-sm">{total - done}</b>Pending</div><div><b className="block text-sm">{s.dueToday}</b>Due Today</div><div><b className="block text-sm text-brand-600">{total ? Math.round(done / total * 100) : 0}%</b>Rate</div></div></Card></div></div></div></div>
+}
